@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Power map</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="https://unpkg.com/cytoscape@3.30.2/dist/cytoscape.min.js"></script>
+<style>
+  :root { --bg:#fafaf9; --ink:#1c1917; --quiet:#78716c; --line:#d6d3d1; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:14px/1.4 system-ui, sans-serif; color:var(--ink); background:var(--bg); display:grid; grid-template-columns: 260px 1fr 340px; height:100vh; }
+  aside { padding:16px; overflow:auto; border-right:1px solid var(--line); }
+  #detail { border-left:1px solid var(--line); border-right:none; }
+  #cy { width:100%; height:100vh; }
+  h1 { font-size:16px; margin:0 0 4px; } h2 { font-size:13px; margin:16px 0 6px; text-transform:uppercase; letter-spacing:.04em; color:var(--quiet); }
+  label { display:flex; gap:6px; align-items:center; margin:3px 0; }
+  .sw { width:10px; height:10px; border-radius:50%; display:inline-block; }
+  input[type=search], input[type=number] { width:100%; padding:6px; border:1px solid var(--line); border-radius:6px; }
+  table { width:100%; border-collapse:collapse; font-size:12px; } td { padding:3px 2px; border-bottom:1px solid #eee; vertical-align:top; }
+  td.n { text-align:right; white-space:nowrap; } a { color:#1d4ed8; }
+  .muted { color:var(--quiet); font-size:12px; }
+</style>
+</head>
+<body>
+<aside>
+  <h1>Power map</h1>
+  <div class="muted" id="summary">Loading graph.json…</div>
+  <h2>Find</h2>
+  <input type="search" id="find" placeholder="Company, PAC, candidate, lobbyist">
+  <h2>Show connections</h2>
+  <div id="edgekinds"></div>
+  <h2>Minimum amount ($)</h2>
+  <input type="number" id="minamt" value="0" step="1000">
+  <h2>Node types</h2>
+  <div id="legend"></div>
+  <p class="muted">Every line is a public filing. Dashed lines are matched by name or inferred and may be wrong. Money shown is as filed, not as interpreted.</p>
+</aside>
+<div id="cy"></div>
+<aside id="detail"><p class="muted">Click a node to see its money in and out, with links to the filings.</p></aside>
+<script>
+const KIND_COLORS = { company:'#2563eb', committee:'#d97706', candidate:'#dc2626', lobbying_firm:'#7c3aed',
+  person:'#57534e', agency:'#059669', foreign_entity:'#db2777', government_position:'#a8a29e', nonprofit:'#0891b2' };
+const EDGE_LABELS = { sponsors_pac:'Company → its PAC', contributes:'Contributions', committee_of:'Committee → candidate',
+  lobbies_through:'Lobbying spend', lobbyist_for:'Lobbyist → firm', formerly_held:'Revolving door',
+  awarded_contract:'Federal contracts', employed_by:'Executive → company', foreign_owner:'Foreign parent', foreign_interest:'Foreign interest (LDA)' };
+const fmt = n => n == null ? '' : '$' + Math.round(n).toLocaleString();
+let graph, cy;
+
+fetch('graph.json').then(r => r.json()).then(g => { graph = g; init(); })
+  .catch(() => document.getElementById('summary').textContent = 'No graph.json yet: run "python -m powermap export".');
+
+function init() {
+  const kinds = [...new Set(graph.edges.map(e => e.kind))];
+  document.getElementById('edgekinds').innerHTML = kinds.map(k =>
+    `<label><input type="checkbox" value="${k}" ${['employed_by','lobbyist_for','formerly_held'].includes(k) ? '' : 'checked'}> ${EDGE_LABELS[k] || k}</label>`).join('');
+  document.getElementById('legend').innerHTML = [...new Set(graph.nodes.map(n => n.kind))].map(k =>
+    `<div><span class="sw" style="background:${KIND_COLORS[k] || '#999'}"></span> ${k.replace('_',' ')}</div>`).join('');
+  cy = cytoscape({ container: document.getElementById('cy'), wheelSensitivity: 0.2,
+    style: [
+      { selector:'node', style:{ 'label':'data(label)', 'font-size':9, 'background-color':'data(color)', 'width':'data(size)', 'height':'data(size)', 'color':'#292524', 'text-valign':'bottom', 'text-margin-y':3 } },
+      { selector:'edge', style:{ 'width':'data(w)', 'line-color':'#a8a29e', 'target-arrow-color':'#a8a29e', 'target-arrow-shape':'triangle', 'arrow-scale':0.6, 'curve-style':'bezier', 'opacity':0.7 } },
+      { selector:'edge[conf < 0.85]', style:{ 'line-style':'dashed' } },
+      { selector:'.faded', style:{ 'opacity':0.08 } },
+      { selector:'node:selected', style:{ 'border-width':3, 'border-color':'#111' } } ] });
+  document.querySelectorAll('#edgekinds input, #minamt').forEach(el => el.addEventListener('change', render));
+  document.getElementById('find').addEventListener('input', e => find(e.target.value));
+  cy.on('tap', 'node', e => detail(e.target.id()));
+  cy.on('tap', e => { if (e.target === cy) cy.elements().removeClass('faded'); });
+  render();
+}
+
+function render() {
+  const on = new Set([...document.querySelectorAll('#edgekinds input:checked')].map(i => i.value));
+  const min = +document.getElementById('minamt').value || 0;
+  const edges = graph.edges.filter(e => on.has(e.kind) && (e.amount == null || e.amount >= min));
+  const used = new Set(edges.flatMap(e => [e.src, e.dst]));
+  const deg = {}; edges.forEach(e => { deg[e.src] = (deg[e.src]||0) + (e.amount||0); deg[e.dst] = (deg[e.dst]||0) + (e.amount||0); });
+  cy.elements().remove();
+  cy.add(graph.nodes.filter(n => used.has(n.id)).map(n => ({ data:{ id:n.id, label:n.name.slice(0,40), color:KIND_COLORS[n.kind]||'#999',
+    size: 10 + Math.min(40, Math.log10(1 + (deg[n.id]||0)) * 4) } })));
+  cy.add(edges.map((e, i) => ({ data:{ id:'e'+i, source:e.src, target:e.dst, conf:e.confidence ?? 1,
+    w: 0.5 + Math.min(8, Math.log10(1 + (e.amount||0)) - 2) } })));
+  cy.layout({ name:'cose', animate:false, nodeRepulsion: 9000, idealEdgeLength: 80 }).run();
+  document.getElementById('summary').textContent = `${cy.nodes().length} entities, ${edges.length} connections shown`;
+}
+
+function find(q) {
+  q = q.trim().toLowerCase(); cy.elements().removeClass('faded'); if (!q) return;
+  const hit = cy.nodes().filter(n => n.data('label').toLowerCase().includes(q));
+  if (!hit.length) return;
+  cy.elements().addClass('faded'); hit.closedNeighborhood().removeClass('faded'); cy.fit(hit.closedNeighborhood(), 60);
+}
+
+function detail(id) {
+  const n = graph.nodes.find(x => x.id === id);
+  cy.elements().addClass('faded'); cy.getElementById(id).closedNeighborhood().removeClass('faded');
+  const name = x => (graph.nodes.find(y => y.id === x) || {name:x}).name;
+  const link = r => r && String(r).startsWith('http') ? `<a href="${r}" target="_blank" rel="noopener">filing</a>` : (r ? `<span class="muted">${String(r).slice(0,14)}</span>` : '');
+  const rows = (list, other) => list.sort((a,b) => (b.amount||0)-(a.amount||0)).slice(0,40).map(e =>
+    `<tr><td>${name(e[other])}<br><span class="muted">${EDGE_LABELS[e.kind]||e.kind}${e.n>1?` · ${e.n} filings`:''}</span></td><td class="n">${fmt(e.amount)}</td><td>${link((e.refs||[])[0])}</td></tr>`).join('');
+  const out = graph.edges.filter(e => e.src === id), inn = graph.edges.filter(e => e.dst === id);
+  const attrs = Object.entries(n.attrs||{}).map(([k,v]) => `<tr><td class="muted">${k}</td><td>${Array.isArray(v)?v.join(', '):v}</td></tr>`).join('');
+  document.getElementById('detail').innerHTML = `<h1>${n.name}</h1><div class="muted">${n.kind.replace('_',' ')}${n.industry?' · '+n.industry:''}</div>
+    <table>${attrs}</table><h2>Out (${out.length})</h2><table>${rows(out,'dst')}</table><h2>In (${inn.length})</h2><table>${rows(inn,'src')}</table>`;
+}
+</script>
+</body>
+</html>
