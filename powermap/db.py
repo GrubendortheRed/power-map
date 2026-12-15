@@ -82,6 +82,10 @@ def add_edge(con, src: str, dst: str, kind: str, *, source: str, source_ref: str
              amount: float | None = None, date: str | None = None, cycle: int | None = None,
              confidence: float = 1.0, **attrs) -> None:
     key = "|".join(str(x) for x in (src, dst, kind, source, source_ref, amount, date))
+    if date is None and cycle is not None:  # undated yearly totals: one edge per year
+        key += f"|cycle={cycle}"
+    if attrs.get("sub_id"):  # FEC transaction id: two identical gifts on one page are still two gifts
+        key += "|" + str(attrs["sub_id"])
     edge_id = hashlib.sha1(key.encode()).hexdigest()
     con.execute(
         """INSERT INTO edges (src, dst, kind, amount, date, cycle, source, source_ref, confidence, attrs, edge_id)

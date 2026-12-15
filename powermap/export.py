@@ -36,11 +36,20 @@ def build(con, cycle: int | None = None, min_amount: float = 0) -> dict:
     for e in edges:
         for k in ("first_date", "last_date"):
             e[k] = str(e[k]) if e[k] else None
-    return {"nodes": nodes, "edges": edges, "cycle": cycle}
+    from . import insights
+    return {"nodes": nodes, "edges": edges, "cycle": cycle, "insights": insights.compute(con)}
 
 
-def write(con, out: Path, cycle: int | None = None, min_amount: float = 0) -> dict:
+def write(con, out: Path, cycle: int | None = None, min_amount: float = 0, html: Path | None = None) -> dict:
     graph = build(con, cycle, min_amount)
     out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(json.dumps(graph, default=str))
-    return {"nodes": len(graph["nodes"]), "edges": len(graph["edges"])}
+    data = json.dumps(graph, default=str)
+    out.write_text(data)
+    if html:
+        # One file that opens without a web server: the viewer with the graph inlined.
+        page = (Path(__file__).resolve().parent.parent / "web" / "index.html").read_text()
+        inline = "<script>window.GRAPH = " + data.replace("</", "<\\/") + ";</script>\n<script>\nconst KIND_COLORS"
+        page = page.replace("<script>\nconst KIND_COLORS", inline, 1)
+        html.parent.mkdir(parents=True, exist_ok=True)
+        html.write_text(page)
+    return {"nodes": len(graph["nodes"]), "edges": len(graph["edges"]), "findings": len(graph["insights"])}

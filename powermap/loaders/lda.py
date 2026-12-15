@@ -13,6 +13,7 @@ import os
 
 from .. import http
 from ..db import add_edge, save_raw, slug, upsert_entity
+from .seed import matches
 
 BASE = "https://lda.gov/api/v1"
 
@@ -49,10 +50,17 @@ def _amount(f: dict) -> float | None:
 def load_company(con, company: dict, year: int, max_pages: int = 20) -> dict:
     stats = {"filings": 0, "lobbyists": 0, "foreign": 0}
     seen = set()
-    for f in filings(con, company["search_name"], year, max_pages):
+    latest: dict[tuple, dict] = {}
+    for alias in company.get("alias_list") or [company["search_name"]]:
+        for f in filings(con, alias, year, max_pages):
+            if not matches(company, (f.get("client") or {}).get("name")):
+                continue  # API search is a substring match; keep only clients that are this company
+            # An amendment replaces the original report for the same registrant, client and period.
+            key = ((f.get("registrant") or {}).get("id"), (f.get("client") or {}).get("id"), f.get("filing_period"))
+            if key not in latest or (f.get("dt_posted") or "") > (latest[key].get("dt_posted") or ""):
+                latest[key] = f
+    for f in latest.values():
         client = f.get("client") or {}
-        if company["search_name"].split()[0] not in (client.get("name") or "").upper():
-            continue  # fuzzy API search; keep only clients that look like this company
         reg = f.get("registrant") or {}
         reg_id = f"lda_registrant:{reg.get('id') or slug(reg.get('name', 'unknown'))}"
         upsert_entity(con, reg_id, "lobbying_firm", reg.get("name") or "Unknown registrant",
@@ -65,8 +73,11 @@ def load_company(con, company: dict, year: int, max_pages: int = 20) -> dict:
                  source_ref=f.get("filing_document_url") or f.get("url") or f.get("filing_uuid"),
                  amount=_amount(f), date=(f.get("dt_posted") or "")[:10] or None, cycle=year,
                  period=f.get("filing_period_display") or f.get("filing_period"), issues=issues, agencies=agencies,
+                 client_name=client.get("name"), filing_type=f.get("filing_type"),
                  bills=[a.get("description") for a in acts if a.get("description")][:20])
         stats["filings"] += 1
+        if matches(company, reg.get("name")):
+            upsert_entity(con, reg_id, "lobbying_firm", reg.get("name"), in_house=True)
         for a in acts:
             for lb in a.get("lobbyists") or []:
                 person = lb.get("lobbyist") or {}

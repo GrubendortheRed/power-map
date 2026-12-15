@@ -1,29 +1,29 @@
-name,ticker,search_name,foreign_parent,parent_country,notes
-Lockheed Martin,LMT,LOCKHEED MARTIN,,,
-RTX (Raytheon),RTX,RAYTHEON,,,
-General Dynamics,GD,GENERAL DYNAMICS,,,
-Boeing,BA,BOEING,,,
-Northrop Grumman,NOC,NORTHROP GRUMMAN,,,
-Huntington Ingalls Industries,HII,HUNTINGTON INGALLS,,,
-L3Harris Technologies,LHX,L3HARRIS,,,
-Leidos,LDOS,LEIDOS,,,
-Booz Allen Hamilton,BAH,BOOZ ALLEN HAMILTON,,,
-Science Applications International (SAIC),SAIC,SCIENCE APPLICATIONS INTERNATIONAL,,,
-CACI International,CACI,CACI,,,
-Textron,TXT,TEXTRON,,,
-Honeywell,HON,HONEYWELL,,,
-GE Aerospace,GE,GENERAL ELECTRIC,,,
-Palantir Technologies,PLTR,PALANTIR,,,
-KBR,KBR,KBR,,,
-Parsons,PSN,PARSONS,,,
-Amentum,AMTM,AMENTUM,,,
-V2X,VVX,V2X,,,
-Oshkosh,OSK,OSHKOSH,,,
-BWX Technologies,BWXT,BWX TECHNOLOGIES,,,
-Anduril Industries,,ANDURIL,,,private
-Space Exploration Technologies (SpaceX),,SPACE EXPLORATION TECHNOLOGIES,,,private
-Sierra Nevada,,SIERRA NEVADA,,,private
-BAE Systems Inc.,,BAE SYSTEMS,BAE Systems plc,GB,US subsidiary of a foreign parent
-Leonardo DRS,DRS,LEONARDO DRS,Leonardo S.p.A.,IT,majority owned by a foreign parent
-Rolls-Royce North America,,ROLLS-ROYCE,Rolls-Royce Holdings plc,GB,US subsidiary of a foreign parent
-Thales Defense & Security,,THALES,Thales S.A.,FR,US subsidiary of a foreign parent
+name,ticker,search_name,aliases,exclude,contract_names,foreign_parent,parent_country,notes
+Lockheed Martin,LMT,LOCKHEED MARTIN,LOCKHEED MARTIN,,,,,
+RTX (Raytheon),RTX,RAYTHEON,RTX;RAYTHEON,,,,,
+General Dynamics,GD,GENERAL DYNAMICS,GENERAL DYNAMICS,,,,,
+Boeing,BA,BOEING,BOEING,,,,,
+Northrop Grumman,NOC,NORTHROP GRUMMAN,NORTHROP GRUMMAN,,,,,
+Huntington Ingalls Industries,HII,HUNTINGTON INGALLS,HUNTINGTON INGALLS,,,,,
+L3Harris Technologies,LHX,L3HARRIS,L3HARRIS;L3 HARRIS;L-3 COMMUNICATIONS;HARRIS CORPORATION,,,,,
+Leidos,LDOS,LEIDOS,LEIDOS,,,,,
+Booz Allen Hamilton,BAH,BOOZ ALLEN HAMILTON,BOOZ ALLEN,,,,,
+Science Applications International (SAIC),SAIC,SCIENCE APPLICATIONS INTERNATIONAL,SCIENCE APPLICATIONS INTERNATIONAL,,,,,
+CACI International,CACI,CACI,CACI,,,,,
+Textron,TXT,TEXTRON,TEXTRON,,,,,
+Honeywell,HON,HONEYWELL,HONEYWELL,,,,,
+GE Aerospace,GE,GENERAL ELECTRIC,GE AEROSPACE;GENERAL ELECTRIC COMPANY;GENERAL ELECTRIC CO;GE AVIATION,PORTLAND;VERNOVA;HEALTHCARE,,,,
+Palantir Technologies,PLTR,PALANTIR,PALANTIR,,,,,
+KBR,KBR,KBR,KBR,,,,,
+Parsons,PSN,PARSONS,PARSONS CORPORATION;PARSONS GOVERNMENT,BRINCKERHOFF;WHITTEMORE,,,,
+Amentum,AMTM,AMENTUM,AMENTUM,,,,,
+V2X,VVX,V2X,V2X;VECTRUS;VERTEX AEROSPACE,,,,,
+Oshkosh,OSK,OSHKOSH,OSHKOSH,,,,,
+BWX Technologies,BWXT,BWX TECHNOLOGIES,BWX TECHNOLOGIES;BWXT,,,,,
+Anduril Industries,,ANDURIL,ANDURIL,,,,,private
+Space Exploration Technologies (SpaceX),,SPACE EXPLORATION TECHNOLOGIES,SPACE EXPLORATION TECHNOLOGIES;SPACEX,COALITION,,,,private
+Sierra Nevada,,SIERRA NEVADA,SIERRA NEVADA CORPORATION;SIERRA NEVADA COMPANY,,,,,private
+BAE Systems Inc.,,BAE SYSTEMS,BAE SYSTEMS,,,BAE Systems plc,GB,US subsidiary of a foreign parent
+Leonardo DRS,DRS,LEONARDO DRS,LEONARDO DRS;DRS TECHNOLOGIES,,LEONARDO DRS;DRS NETWORK;DRS SUSTAINMENT;DRS SYSTEMS;DRS NAVAL;DRS ADVANCED;DRS TRAINING;DRS SERVICES;LAUREL TECHNOLOGIES;RADA TECHNOLOGIES,Leonardo S.p.A.,IT,majority owned by a foreign parent
+Rolls-Royce North America,,ROLLS-ROYCE,ROLLS-ROYCE;ROLLS ROYCE,,,Rolls-Royce Holdings plc,GB,US subsidiary of a foreign parent
+Thales Defense & Security,,THALES,THALES,,,Thales S.A.,FR,US subsidiary of a foreign parent
