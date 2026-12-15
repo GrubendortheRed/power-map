@@ -30,11 +30,12 @@
   <h2>Show connections</h2>
   <div id="edgekinds"></div>
   <h2>Minimum amount ($)</h2>
-  <input type="number" id="minamt" value="10000" step="1000">
+  <input type="number" id="minamt" value="25000" step="5000">
   <div class="muted">Hides money links below this total. Set to 0 to see everything (slow).</div>
   <h2>Node types</h2>
   <div id="legend"></div>
-  <p class="muted">Every line is a public filing. Dashed lines are matched by name or inferred and may be wrong. Money shown is as filed, not as interpreted.</p>
+  <button id="relayout" style="margin-top:8px">Re-arrange layout</button>
+  <p class="muted">Click a node to see which way the money flows. Every line is a public filing. Dashed lines are matched by name or inferred and may be wrong. Money shown is as filed, not as interpreted.</p>
 </aside>
 <div id="cy"></div>
 <aside id="detail"><p class="muted">Click a node to see its money in and out, with links to the filings.</p></aside>
@@ -57,9 +58,10 @@ const EDGE_LABELS = { sponsors_pac:'Company → its PAC', contributes:'Contribut
   lobbies_through:'Lobbying spend', lobbyist_for:'Lobbyist → firm', formerly_held:'Revolving door',
   sponsors_leadership_pac:'Member → own leadership PAC', awarded_contract:'Federal contract obligations', independent_expenditure:'Independent expenditures', employed_by:'Executive → company', foreign_owner:'Foreign parent', foreign_interest:'Foreign interest (LDA)' };
 const fmt = n => n == null ? '' : '$' + Math.round(n).toLocaleString();
-let graph, cy;
+let graph, cy, byId = new Map();
+const pos = new Map();  // node positions from the last layout, reused so filters don't re-run it
 
-(window.GRAPH ? Promise.resolve(window.GRAPH) : fetch('graph.json').then(r => r.json())).then(g => { graph = g; graph.pacs = new Set(g.edges.filter(e => e.kind === 'sponsors_pac').map(e => e.dst)); graph.nodes.forEach(n => n.group = group(n)); init(); })
+(window.GRAPH ? Promise.resolve(window.GRAPH) : fetch('graph.json').then(r => r.json())).then(g => { graph = g; graph.pacs = new Set(g.edges.filter(e => e.kind === 'sponsors_pac').map(e => e.dst)); graph.nodes.forEach(n => { n.group = group(n); byId.set(n.id, n); }); init(); })
   .catch(() => document.getElementById('summary').textContent = 'No graph.json yet: run "python -m powermap export".');
 
 function init() {
@@ -69,13 +71,17 @@ function init() {
   document.getElementById('legend').innerHTML = [...new Set(graph.nodes.map(n => n.group))].map(k =>
     `<div><span class="sw" style="background:${KIND_COLORS[k] || '#999'}"></span> ${k.replace('_',' ')}</div>`).join('');
   cy = cytoscape({ container: document.getElementById('cy'), wheelSensitivity: 0.2,
+    // Speed: skip edges while panning/zooming, no hi-dpi oversampling.
+    hideEdgesOnViewport: true, pixelRatio: 1, motionBlur: false,
     style: [
-      { selector:'node', style:{ 'label':'data(label)', 'font-size':9, 'background-color':'data(color)', 'width':'data(size)', 'height':'data(size)', 'color':'#292524', 'text-valign':'bottom', 'text-margin-y':3 } },
-      { selector:'edge', style:{ 'width':'data(w)', 'line-color':'#a8a29e', 'target-arrow-color':'#a8a29e', 'target-arrow-shape':'triangle', 'arrow-scale':0.6, 'curve-style':'bezier', 'opacity':0.7 } },
+      { selector:'node', style:{ 'label':'data(label)', 'font-size':9, 'min-zoomed-font-size':9, 'text-events':'no', 'background-color':'data(color)', 'width':'data(size)', 'height':'data(size)', 'color':'#292524', 'text-valign':'bottom', 'text-margin-y':3 } },
+      { selector:'node[size >= 30]', style:{ 'min-zoomed-font-size':4 } },
+      { selector:'edge', style:{ 'width':'data(w)', 'line-color':'#a8a29e', 'curve-style':'haystack', 'haystack-radius':0, 'opacity':0.5 } },
       { selector:'edge[conf < 0.85]', style:{ 'line-style':'dashed' } },
       { selector:'.faded', style:{ 'opacity':0.08 } },
       { selector:'node:selected', style:{ 'border-width':3, 'border-color':'#111' } } ] });
   document.querySelectorAll('#edgekinds input, #minamt').forEach(el => el.addEventListener('change', render));
+  document.getElementById('relayout').addEventListener('click', () => { pos.clear(); render(); });
   document.getElementById('find').addEventListener('input', e => find(e.target.value));
   cy.on('tap', 'node', e => detail(e.target.id()));
   cy.on('tap', e => { if (e.target === cy) cy.elements().removeClass('faded'); });
@@ -88,12 +94,25 @@ function render() {
   const edges = graph.edges.filter(e => on.has(e.kind) && (e.amount == null || e.amount >= min));
   const used = new Set(edges.flatMap(e => [e.src, e.dst]));
   const deg = {}; edges.forEach(e => { deg[e.src] = (deg[e.src]||0) + (e.amount||0); deg[e.dst] = (deg[e.dst]||0) + (e.amount||0); });
+  cy.startBatch();
   cy.elements().remove();
   cy.add(graph.nodes.filter(n => used.has(n.id)).map(n => ({ data:{ id:n.id, label:(n.name + (n.kind === 'candidate' ? partyTag(n.attrs) : '')).slice(0,44), color:KIND_COLORS[n.group]||'#999',
     size: 10 + Math.min(40, Math.log10(1 + (deg[n.id]||0)) * 4) } })));
   cy.add(edges.map((e, i) => ({ data:{ id:'e'+i, source:e.src, target:e.dst, conf:e.confidence ?? 1,
     w: 0.5 + Math.min(8, Math.log10(1 + (e.amount||0)) - 2) } })));
-  cy.layout({ name:'cose', animate:false, nodeRepulsion: 9000, idealEdgeLength: 80 }).run();
+  cy.endBatch();
+  const fresh = cy.nodes().filter(n => !pos.has(n.id()));
+  if (fresh.length > 0.2 * cy.nodes().length) {
+    // Many unplaced nodes: lay everything out once, then remember where things went.
+    cy.layout({ name:'cose', animate:false, randomize:true, nodeRepulsion: 9000, idealEdgeLength: 80, numIter: 400, coolingFactor: 0.95 }).run();
+  } else {
+    // Otherwise keep the existing picture; put any new node next to a placed neighbour.
+    cy.nodes().forEach(n => { if (pos.has(n.id())) n.position(pos.get(n.id())); });
+    fresh.forEach(n => { const nb = n.neighborhood('node').filter(m => pos.has(m.id()))[0];
+      const p = nb ? pos.get(nb.id()) : { x: 0, y: 0 }; n.position({ x: p.x + (Math.random() - .5) * 80, y: p.y + (Math.random() - .5) * 80 }); });
+    cy.fit(undefined, 30);
+  }
+  cy.nodes().forEach(n => pos.set(n.id(), { ...n.position() }));
   document.getElementById('summary').textContent = `${cy.nodes().length} entities, ${edges.length} connections shown`;
 }
 
@@ -105,9 +124,9 @@ function find(q) {
 }
 
 function detail(id) {
-  const n = graph.nodes.find(x => x.id === id);
+  const n = byId.get(id);
   cy.elements().addClass('faded'); cy.getElementById(id).closedNeighborhood().removeClass('faded');
-  const name = x => (graph.nodes.find(y => y.id === x) || {name:x}).name;
+  const name = x => (byId.get(x) || {name:x}).name;
   const link = r => r && String(r).startsWith('http') ? `<a href="${r}" target="_blank" rel="noopener">filing</a>` : (r ? `<span class="muted">${String(r).slice(0,14)}</span>` : '');
   const rows = (list, other) => list.sort((a,b) => (b.amount||0)-(a.amount||0)).slice(0,40).map(e =>
     `<tr><td>${name(e[other])}<br><span class="muted">${EDGE_LABELS[e.kind]||e.kind}${e.n>1?` · ${e.n} filings`:''}</span></td><td class="n">${fmt(e.amount)}</td><td>${link((e.refs||[])[0])}</td></tr>`).join('');
