@@ -19,12 +19,16 @@
   table { width:100%; border-collapse:collapse; font-size:12px; } td { padding:3px 2px; border-bottom:1px solid #eee; vertical-align:top; }
   td.n { text-align:right; white-space:nowrap; } a { color:#1d4ed8; }
   .muted { color:var(--quiet); font-size:12px; }
+  #findings a { display:block; margin:4px 0; color:var(--ink); text-decoration:none; padding:4px 6px; border-radius:6px; background:#f0efed; font-size:12.5px; }
+  #findings a:hover, #findings a.on { background:#e0e7ff; }
 </style>
 </head>
 <body>
 <aside>
   <h1>Power map</h1>
   <div class="muted" id="summary">Loading graph.json…</div>
+  <h2>Findings</h2>
+  <div id="findings" class="muted">None yet.</div>
   <h2>Find</h2>
   <input type="search" id="find" placeholder="Company, PAC, candidate, lobbyist">
   <h2>Show connections</h2>
@@ -53,15 +57,18 @@ const group = n => {
   if (n.kind === 'lobbying_firm' && a.in_house) return 'in-house lobbying';
   return n.kind;
 };
+const shortName = n => n.group === 'company PAC' && graph.pacOwner[n.id] ? byId.get(graph.pacOwner[n.id]).name + ' PAC'
+  : n.name + (n.kind === 'candidate' ? partyTag(n.attrs) : '');
 const partyTag = a => a && a.party ? ` (${a.party}${a.state ? '-' + a.state : ''})` : '';
 const EDGE_LABELS = { sponsors_pac:'Company → its PAC', contributes:'Contributions', committee_of:'Committee → candidate',
   lobbies_through:'Lobbying spend', lobbyist_for:'Lobbyist → firm', formerly_held:'Revolving door',
   sponsors_leadership_pac:'Member → own leadership PAC', awarded_contract:'Federal contract obligations', independent_expenditure:'Independent expenditures', employed_by:'Executive → company', foreign_owner:'Foreign parent', foreign_interest:'Foreign interest (LDA)' };
 const fmt = n => n == null ? '' : '$' + Math.round(n).toLocaleString();
 let graph, cy, byId = new Map();
-const pos = new Map();  // node positions from the last layout, reused so filters don't re-run it
+const pos = new Map();
+let focus = null;  // set of node ids when a finding is open: show only that sub-network  // node positions from the last layout, reused so filters don't re-run it
 
-(window.GRAPH ? Promise.resolve(window.GRAPH) : fetch('graph.json').then(r => r.json())).then(g => { graph = g; graph.pacs = new Set(g.edges.filter(e => e.kind === 'sponsors_pac').map(e => e.dst)); graph.nodes.forEach(n => { n.group = group(n); byId.set(n.id, n); }); init(); })
+(window.GRAPH ? Promise.resolve(window.GRAPH) : fetch('graph.json').then(r => r.json())).then(g => { graph = g; graph.pacs = new Set(g.edges.filter(e => e.kind === 'sponsors_pac').map(e => e.dst)); graph.pacOwner = Object.fromEntries(g.edges.filter(e => e.kind === 'sponsors_pac').map(e => [e.dst, e.src])); graph.nodes.forEach(n => { n.group = group(n); if (n.attrs && n.attrs.member) n.name = n.attrs.member.name; byId.set(n.id, n); }); init(); })
   .catch(() => document.getElementById('summary').textContent = 'No graph.json yet: run "python -m powermap export".');
 
 function init() {
@@ -78,30 +85,72 @@ function init() {
       { selector:'node[size >= 30]', style:{ 'min-zoomed-font-size':4 } },
       { selector:'edge', style:{ 'width':'data(w)', 'line-color':'#a8a29e', 'curve-style':'haystack', 'haystack-radius':0, 'opacity':0.5 } },
       { selector:'edge[conf < 0.85]', style:{ 'line-style':'dashed' } },
+      { selector:'edge[conf = 0]', style:{ 'line-color':'#dc2626', 'opacity':0.8 } },
       { selector:'.faded', style:{ 'opacity':0.08 } },
       { selector:'node:selected', style:{ 'border-width':3, 'border-color':'#111' } } ] });
-  document.querySelectorAll('#edgekinds input, #minamt').forEach(el => el.addEventListener('change', render));
+  document.querySelectorAll('#edgekinds input, #minamt').forEach(el => el.addEventListener('change', () => { focus = null; render(); }));
   document.getElementById('relayout').addEventListener('click', () => { pos.clear(); render(); });
   document.getElementById('find').addEventListener('input', e => find(e.target.value));
   cy.on('tap', 'node', e => detail(e.target.id()));
   cy.on('tap', e => { if (e.target === cy) cy.elements().removeClass('faded'); });
   render();
+  const fl = graph.insights || [];
+  if (fl.length) document.getElementById('findings').innerHTML = fl.map((f, i) => `<a href="#" data-i="${i}">${esc(f.title)}</a>`).join('');
+  document.querySelectorAll('#findings a').forEach(el => el.addEventListener('click', ev => { ev.preventDefault(); finding(+el.dataset.i); }));
+}
+
+function closeFinding() {
+  focus = null; document.querySelectorAll('#findings a').forEach(a => a.classList.remove('on')); render();
+}
+
+function finding(i) {
+  const f = graph.insights[i];
+  document.querySelectorAll('#findings a').forEach(a => a.classList.toggle('on', +a.dataset.i === i));
+  focus = new Set(f.nodes); focus.links = f.links || [];
+  render();
+  const list = f.nodes.filter(id => byId.has(id)).slice(0, 40).map(id => { const n = byId.get(id);
+    return `<a href="#" onclick="detail('${id}');return false">${esc(shortName(n))}</a>`; }).join('<br>');
+  document.getElementById('detail').innerHTML = `<h1>${esc(f.title)}</h1><p>${esc(f.text)}</p>
+    <div class="muted">Computed from the filings in this map. Patterns of money and jobs, not proof that money changed a decision.</div>
+    <p><a href="#" onclick="closeFinding();return false">Back to full map</a></p>
+    <h2>In this finding (${f.nodes.length})</h2><div style="font-size:12.5px">${list}</div>`;
 }
 
 function render() {
   const on = new Set([...document.querySelectorAll('#edgekinds input:checked')].map(i => i.value));
   const min = +document.getElementById('minamt').value || 0;
-  const edges = graph.edges.filter(e => on.has(e.kind) && (e.amount == null || e.amount >= min));
+  const edges = focus ? graph.edges.filter(e => focus.has(e.src) && focus.has(e.dst))
+                      : graph.edges.filter(e => on.has(e.kind) && (e.amount == null || e.amount >= min));
   const used = new Set(edges.flatMap(e => [e.src, e.dst]));
+  if (focus && focus.links) focus.links.forEach(([a, b]) => { used.add(a); used.add(b); });
   const deg = {}; edges.forEach(e => { deg[e.src] = (deg[e.src]||0) + (e.amount||0); deg[e.dst] = (deg[e.dst]||0) + (e.amount||0); });
   cy.startBatch();
   cy.elements().remove();
-  cy.add(graph.nodes.filter(n => used.has(n.id)).map(n => ({ data:{ id:n.id, label:(n.name + (n.kind === 'candidate' ? partyTag(n.attrs) : '')).slice(0,44), color:KIND_COLORS[n.group]||'#999',
+  cy.add(graph.nodes.filter(n => used.has(n.id)).map(n => ({ data:{ id:n.id, label:shortName(n).slice(0,44), color:KIND_COLORS[n.group]||'#999',
     size: 10 + Math.min(40, Math.log10(1 + (deg[n.id]||0)) * 4) } })));
   cy.add(edges.map((e, i) => ({ data:{ id:'e'+i, source:e.src, target:e.dst, conf:e.confidence ?? 1,
-    w: 0.5 + Math.min(8, Math.log10(1 + (e.amount||0)) - 2) } })));
+    w: Math.max(0.5, Math.min(8, Math.log10(1 + (e.amount||0)) - 2)) } })));
+  if (focus && focus.links) cy.add(focus.links.filter(([a, b]) => cy.getElementById(a).length && cy.getElementById(b).length)
+    .map(([a, b, label], i) => ({ data:{ id:'l'+i, source:a, target:b, conf:0, w:1.5, label } })));
   cy.endBatch();
   const fresh = cy.nodes().filter(n => !pos.has(n.id()));
+  if (focus) {
+    // Columns read left to right in the direction money and people move:
+    // agencies / foreign parents -> companies -> PACs and lobbying firms -> lobbyists -> recipients and past jobs.
+    const COL = { agency:0, foreign_entity:0, company:1, 'company PAC':2, lobbying_firm:2, 'in-house lobbying':2, person:3,
+                  candidate:4, committee:4, 'leadership PAC':4, 'party committee':4, government_position:4 };
+    const cols = {};
+    cy.nodes().forEach(n => { const c = COL[byId.get(n.id()).group] ?? 4; (cols[c] = cols[c] || []).push(n); });
+    const used = Object.keys(cols).map(Number).sort();
+    used.forEach((c, ci) => {
+      const list = cols[c].sort((a, b) => b.data('size') - a.data('size'));
+      list.forEach((n, k) => n.position({ x: ci * 330, y: (k - (list.length - 1) / 2) * 28 }));
+    });
+    cy.nodes().style({ 'text-valign':'center', 'text-halign':'right', 'text-margin-x':4, 'text-margin-y':0, 'min-zoomed-font-size':0 });
+    cy.fit(undefined, 30);
+    document.getElementById('summary').innerHTML = `Showing one finding: ${cy.nodes().length} entities. <a href="#" onclick="closeFinding();return false">Back to full map</a>`;
+    return;
+  }
   if (fresh.length > 0.2 * cy.nodes().length) {
     // Many unplaced nodes: lay everything out once, then remember where things went.
     cy.layout({ name:'cose', animate:false, randomize:true, nodeRepulsion: 9000, idealEdgeLength: 80, numIter: 400, coolingFactor: 0.95 }).run();
@@ -131,15 +180,88 @@ function detail(id) {
   const rows = (list, other) => list.sort((a,b) => (b.amount||0)-(a.amount||0)).slice(0,40).map(e =>
     `<tr><td>${name(e[other])}<br><span class="muted">${EDGE_LABELS[e.kind]||e.kind}${e.n>1?` · ${e.n} filings`:''}</span></td><td class="n">${fmt(e.amount)}</td><td>${link((e.refs||[])[0])}</td></tr>`).join('');
   const out = graph.edges.filter(e => e.src === id), inn = graph.edges.filter(e => e.dst === id);
-  const attrs = Object.entries(n.attrs||{}).filter(([k,v]) => v !== null && typeof v !== 'object' || Array.isArray(v))
-    .map(([k,v]) => `<tr><td class="muted">${k}</td><td>${Array.isArray(v)?v.join(', '):v}</td></tr>`).join('');
+  const attrs = about(n, out, inn);
   const c = (n.attrs||{}).contracts || {};
   const contracts = Object.keys(c).sort().map(fy => `<h2>Contracts FY${fy}: ${fmt(c[fy].obligated)} obligated</h2>
     <div class="muted">Matched recipients: ${[...new Set((c[fy].matched_recipients||[]).map(r => r.name))].slice(0,10).join('; ')}</div>
     <table>${(c[fy].top_awards||[]).map(a => `<tr><td>${a.agency||''}<br><span class="muted">${a.description||a.award_id||''}</span></td><td class="n">${fmt(a.lifetime_value)}<br><span class="muted">lifetime</span></td><td><a href="${a.url}" target="_blank" rel="noopener">award</a></td></tr>`).join('')}</table>`).join('');
   const sum = list => list.reduce((s,e) => s + (e.amount||0), 0);
   document.getElementById('detail').innerHTML = `<h1>${n.name}${partyTag(n.attrs)}</h1><div class="muted">${n.group.replace('_',' ')}${n.industry?' · '+n.industry:''}</div>
-    <table>${attrs}</table><h2>Out (${out.length}) ${fmt(sum(out))}</h2><table>${rows(out,'dst')}</table><h2>In (${inn.length}) ${fmt(sum(inn))}</h2><table>${rows(inn,'src')}</table>${contracts}`;
+    ${attrs}<h2>Out (${out.length}) ${fmt(sum(out))}</h2><table>${rows(out,'dst')}</table><h2>In (${inn.length}) ${fmt(sum(inn))}</h2><table>${rows(inn,'src')}</table>${contracts}`;
+}
+
+// "Who is this?" panel: plain-language facts per kind of node, each with where it comes from.
+const esc = t => String(t ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const a_ = (url, text) => url ? `<a href="${esc(url)}" target="_blank" rel="noopener">${esc(text)}</a>` : '';
+const row = (k, v) => v ? `<tr><td class="muted">${k}</td><td>${v}</td></tr>` : '';
+const OFFICE = { H:'US House', S:'US Senate', P:'President' };
+const INCUMBENT = { I:'incumbent', C:'challenger', O:'open seat' };
+const money = list => list.reduce((s,e) => s + (e.amount||0), 0);
+function partySplit(edges) {
+  const t = {}; edges.forEach(e => { const p = ((byId.get(e.dst)||{}).attrs||{}).party || '?'; t[p] = (t[p]||0) + (e.amount||0); });
+  const all = Object.values(t).reduce((a,b) => a+b, 0) || 1;
+  return Object.entries(t).sort((a,b) => b[1]-a[1]).map(([p,v]) => `${p} ${Math.round(100*v/all)}%`).join(' · ');
+}
+function topList(edges, other, k = 5) {
+  return edges.slice().sort((a,b) => (b.amount||0)-(a.amount||0)).slice(0,k)
+    .map(e => { const o = byId.get(e[other]) || {name:e[other]}; return `<a href="#" onclick="detail('${o.id}');return false">${esc(o.group ? shortName(o) : o.name)}</a> ${fmt(e.amount)}`; }).join('<br>');
+}
+function about(n, out, inn) {
+  const a = n.attrs || {}; let h = '';
+  if (a.summary) h += `<p style="margin:8px 0">${esc(a.summary)}</p><div class="muted">Summary written for this map${a.summary_source && a.summary_source.startsWith('http') ? ': ' + a_(a.summary_source, 'source') : ' from the company\'s annual report'}.</div>`;
+  let t = '';
+  if (n.kind === 'company') {
+    const sec = a.sec || {};
+    t += row('Legal name', esc(sec.legal_name)) + row('Headquarters', esc(sec.headquarters)) + row('Stock', esc([a.ticker, sec.exchange].filter(Boolean).join(' · ')));
+    if (sec.annual_revenue) t += row('Revenue', `${fmt(sec.annual_revenue.value)} <span class="muted">(year to ${sec.annual_revenue.end})</span>`);
+    const c = a.contracts || {}; const k = Object.values(c).reduce((s,x) => s + (x.obligated||0), 0);
+    if (k) t += row('Federal contracts', `${fmt(k)} <span class="muted">obligated FY${Object.keys(c).sort().join('–')}</span>`);
+    const lob = out.filter(e => e.kind === 'lobbies_through'); if (lob.length) t += row('Lobbying', `${fmt(money(lob))} <span class="muted">via ${lob.length} registrants</span>`);
+    const pacs = out.filter(e => e.kind === 'sponsors_pac').map(e => e.dst);
+    const gifts = graph.edges.filter(e => pacs.includes(e.src) && e.kind === 'contributes');
+    if (gifts.length) { const cand = gifts.filter(e => (byId.get(e.dst)||{}).kind === 'candidate');
+      t += row('PAC giving', `${fmt(money(gifts))} <span class="muted">to ${gifts.length} recipients</span>`) + row('To candidates', `${fmt(money(cand))} · ${partySplit(cand)}`) + row('Top recipients', topList(cand, 'dst')); }
+    const parent = inn.find(e => e.kind === 'foreign_owner'); if (parent) t += row('Foreign parent', topList([parent], 'src'));
+    t += row('Filings', [a_(sec.edgar, 'SEC EDGAR'), sec.latest_10k ? a_(sec.latest_10k.url, `latest 10-K (${sec.latest_10k.filed})`) : ''].filter(Boolean).join(' · '));
+  } else if (n.kind === 'foreign_entity') {
+    t += row('Country', esc(a.country)) + row('Owns', topList(out.filter(e => e.kind === 'foreign_owner'), 'dst'));
+  } else if (n.kind === 'committee') {
+    t += row('Type', esc([a.committee_type_name, a.designation_name].filter(Boolean).join(', '))) + row('Sponsor (Form 1)', esc(a.connected_org))
+       + row('Party', esc(a.party)) + row('Treasurer', esc(a.treasurer)) + row('Address', esc(a.address));
+    const g = out.filter(e => e.kind === 'contributes'); const cand = g.filter(e => (byId.get(e.dst)||{}).kind === 'candidate');
+    if (g.length) t += row('Gave', `${fmt(money(g))} to ${g.length} recipients`) + (cand.length ? row('To candidates', partySplit(cand)) : '');
+    const r = inn.filter(e => e.kind === 'contributes'); if (r.length) t += row('Received from defense PACs', `${fmt(money(r))} from ${r.length} PACs`);
+    t += row('FEC', a_(`https://www.fec.gov/data/committee/${a.fec_id}/`, a.fec_id));
+  } else if (n.kind === 'candidate') {
+    const where = [a.state, a.office === 'H' && a.district && a.district !== '00' ? 'district ' + +a.district : ''].filter(Boolean).join(' ');
+    const m = a.member;
+    if (m) {
+      const def = new Set(m.defense_committees || []);
+      const cm = (m.committees || []).filter(c => c.code.length === 4 || c.title || def.has(c.code))
+        .map(c => `${def.has(c.code) ? '<b>' : ''}${esc(c.name)}${c.title ? ' · ' + esc(c.title) : ''}${def.has(c.code) ? '</b>' : ''}`).join('<br>');
+      t += row('In office', esc(`${m.chamber}, ${m.state}${m.district ? '-' + m.district : ''} · ${m.party}`)) + row('Committees', cm || '<span class="muted">none listed</span>');
+      if (def.size) t += row('', '<span class="muted">Bold: committees that write the defense budget</span>');
+    }
+    t += row('Running for', esc([OFFICE[a.office], where].filter(Boolean).join(', '))) + row('Party', esc(a.party)) + row('Status', esc(INCUMBENT[a.incumbent]));
+    const r = inn.filter(e => e.kind === 'contributes');
+    t += row('From defense PACs', `${fmt(money(r))} from ${r.length} of ${graph.pacs.size} company PACs`) + row('Largest', topList(r, 'src', 5));
+    t += row('Records', [a_(`https://www.fec.gov/data/candidate/${a.fec_id}/`, 'FEC ' + a.fec_id), m ? a_(m.congress_url, 'Congress biography') : ''].filter(Boolean).join(' · '));
+  } else if (n.kind === 'lobbying_firm') {
+    const clients = inn.filter(e => e.kind === 'lobbies_through');
+    t += row('Kind', a.in_house ? 'In-house: the company lobbying for itself' : 'Outside lobbying firm') + row('Address', esc(a.address)) + row('Contact', esc(a.contact))
+       + row('Defense clients here', `${clients.length} · ${fmt(money(clients))}`) + row('Clients', topList(clients, 'src', 8))
+       + row('Lobbyists', inn.filter(e => e.kind === 'lobbyist_for').length || '');
+    if (a.lda_id) t += row('LDA', a_(`https://lda.gov/api/v1/registrants/${a.lda_id}/`, 'registrant record'));
+  } else if (n.kind === 'person') {
+    const pos = out.filter(e => e.kind === 'formerly_held').map(e => esc((byId.get(e.dst)||{}).name));
+    t += row('Lobbies for', topList(out.filter(e => e.kind === 'lobbyist_for'), 'dst', 8)) + row('Past government jobs (as filed)', pos.join('<br>'));
+  } else if (n.kind === 'agency') {
+    const k = out.filter(e => e.kind === 'awarded_contract');
+    t += row('Part of', esc(a.parent)) + row('Obligated to these companies', fmt(money(k))) + row('Largest', topList(k, 'dst', 8));
+  } else if (n.kind === 'government_position') {
+    t += row('Held by', topList(inn, 'src', 10));
+  }
+  return h + (t ? `<table style="margin-top:8px">${t}</table>` : '');
 }
 </script>
 </body>

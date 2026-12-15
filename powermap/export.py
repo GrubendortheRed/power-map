@@ -36,7 +36,8 @@ def build(con, cycle: int | None = None, min_amount: float = 0) -> dict:
     for e in edges:
         for k in ("first_date", "last_date"):
             e[k] = str(e[k]) if e[k] else None
-    return {"nodes": nodes, "edges": edges, "cycle": cycle}
+    from . import insights
+    return {"nodes": nodes, "edges": edges, "cycle": cycle, "insights": insights.compute(con)}
 
 
 def write(con, out: Path, cycle: int | None = None, min_amount: float = 0, html: Path | None = None) -> dict:
@@ -51,4 +52,4 @@ def write(con, out: Path, cycle: int | None = None, min_amount: float = 0, html:
         page = page.replace("<script>\nconst KIND_COLORS", inline, 1)
         html.parent.mkdir(parents=True, exist_ok=True)
         html.write_text(page)
-    return {"nodes": len(graph["nodes"]), "edges": len(graph["edges"])}
+    return {"nodes": len(graph["nodes"]), "edges": len(graph["edges"]), "findings": len(graph["insights"])}

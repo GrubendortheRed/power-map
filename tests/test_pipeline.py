@@ -77,3 +77,6 @@ def test_fec_bulk(tmp_path, monkeypatch):
     assert by[("fec_committee:C00303024", "fec_candidate:H0TX01000")]["amount"] == 2500
     assert by[("fec_committee:C00303024", "fec_committee:C00000002")]["amount"] == 5000
     assert by[("company:lockheed-martin", "fec_committee:C00303024")]["confidence"] == 1.0
+    from powermap import insights
+    found = {f["id"]: f for f in insights.compute(con)}
+    assert "both-parties" in found and "fec_committee:C00303024" in found["both-parties"]["nodes"]

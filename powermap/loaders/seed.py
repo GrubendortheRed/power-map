@@ -14,14 +14,22 @@ def company_id(name: str) -> str:
 
 def load(con, path: Path, industry: str) -> list[dict]:
     rows = list(csv.DictReader(open(path, newline="", encoding="utf-8")))
+    profiles = {}
+    ppath = Path(path).with_name(Path(path).name.replace("_companies", "_profiles"))
+    if ppath.exists():  # hand-written "who they are" summaries, each with a source to check
+        profiles = {p["name"]: p for p in csv.DictReader(open(ppath, newline="", encoding="utf-8"))}
     for r in rows:
         cid = company_id(r["name"])
+        prof = profiles.get(r["name"], {})
         upsert_entity(con, cid, "company", r["name"], industry,
-                      ticker=r.get("ticker"), search_name=r["search_name"], notes=r.get("notes"))
+                      ticker=r.get("ticker"), search_name=r["search_name"], notes=r.get("notes"),
+                      summary=prof.get("summary"), summary_source=prof.get("source"))
         if r.get("foreign_parent"):
             pid = company_id(r["foreign_parent"])
-            upsert_entity(con, pid, "foreign_entity", r["foreign_parent"], industry, country=r.get("parent_country"))
-            add_edge(con, pid, cid, "foreign_owner", source="seed", source_ref=str(path),
+            pprof = profiles.get(r["foreign_parent"], {})
+            upsert_entity(con, pid, "foreign_entity", r["foreign_parent"], industry, country=r.get("parent_country"),
+                          summary=pprof.get("summary"), summary_source=pprof.get("source"))
+            add_edge(con, pid, cid, "foreign_owner", source="seed", source_ref=pprof.get("source") or "seed list",
                      confidence=0.9, note="from seed list; verify against EDGAR / LDA foreign-entity disclosures")
         r["id"] = cid
         r["alias_list"] = [a.strip().upper() for a in (r.get("aliases") or r["search_name"]).split(";") if a.strip()]

@@ -10,7 +10,7 @@ import argparse
 from pathlib import Path
 
 from . import db, export
-from .loaders import fec, fec_bulk, lda, seed, usaspending
+from .loaders import congress, fec, fec_bulk, lda, sec, seed, usaspending
 
 SEEDS = Path(__file__).resolve().parent.parent / "seeds"
 
@@ -23,10 +23,14 @@ def cmd_load(args) -> None:
     sources = set(args.sources.split(","))
     if "fec" in sources:
         print("fec bulk:", fec_bulk.load(con, companies, args.cycle))
+    if "congress" in sources:
+        print("congress:", congress.load(con))
     if "fec_sponsors" in sources:
         print("leadership PAC sponsors:", fec.load_leadership_sponsors(con))
     for c in companies:
         print(f"== {c['name']}")
+        if "sec" in sources:
+            print("   sec:", sec.load_company(con, c))
         if "fec_people" in sources:
             print("   fec executives:", fec.load_exec_gifts(con, c, args.cycle, max_pages=args.max_pages))
         if "lda" in sources:
@@ -57,10 +61,10 @@ def main() -> None:
     l = sub.add_parser("load", help="pull filings for an industry seed list")
     l.add_argument("--industry", default="defense")
     l.add_argument("--cycle", type=int, default=2024, help="FEC two-year cycle; also loads the year before for LDA and USAspending")
-    l.add_argument("--sources", default="fec,lda,usaspending",
+    l.add_argument("--sources", default="fec,lda,usaspending,sec,congress",
                    help="comma list of fec (bulk files, no key), fec_people (executives' donations; needs FEC_API_KEY), "
                         "fec_sponsors (who runs each leadership PAC; needs FEC_API_KEY), "
-                        "lda, usaspending")
+                        "lda, usaspending, sec (company profiles from EDGAR), congress (members' committee seats)")
     l.add_argument("--only", help="load only companies whose name contains this text")
     l.add_argument("--max-pages", type=int, default=20)
     l.set_defaults(func=cmd_load)

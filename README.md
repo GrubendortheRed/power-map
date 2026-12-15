@@ -43,8 +43,12 @@ Data lands in `data/powermap.duckdb` (git-ignored). FEC bulk zips are cached in 
 | `powermap/loaders/fec.py` | API extras that need a key: executives' donations over $1,000, leadership-PAC sponsors |
 | `powermap/loaders/lda.py` | LD-2 lobbying filings by client: firm, spend, issues, agencies, lobbyists, revolving-door positions, foreign entities |
 | `powermap/loaders/usaspending.py` | Contract obligations per company, fiscal year and awarding sub-agency; largest awards kept on the company |
-| `powermap/export.py` | Aggregates edges into `web/graph.json` |
-| `web/index.html` | Cytoscape.js network view with filters, search and per-node detail linking to filings |
+| `powermap/loaders/sec.py` | Company profiles from SEC EDGAR: legal name, headquarters, latest revenue, latest 10-K |
+| `powermap/loaders/congress.py` | Matches candidates to sitting members and adds their committee seats (unitedstates/congress-legislators) |
+| `seeds/defense_profiles.csv` | Plain-language "who they are" summaries for each company and foreign parent, each with a source |
+| `powermap/insights.py` | Findings computed from the data (committee concentration, shared lobbying firms, revolving door, ...), each listing the nodes that show it |
+| `powermap/export.py` | Aggregates edges and findings into `web/graph.json` (and optionally one HTML file) |
+| `web/index.html` | Cytoscape.js network view: Findings list (each opens its own left-to-right sub-network), filters, search, and an About panel per node linking to filings |
 
 ## Ground rules
 
