@@ -4,24 +4,34 @@ A private, non-commercial research tool that maps money between industries and U
 
 ## Status
 
-- Storage, seed list, loaders for FEC, LDA.gov and USAspending, graph export and a browser view are written.
-- Offline tests pass (`pytest`). **The loaders have not yet run against the live APIs**: the build environment could not reach those hosts. The field names follow each API's documentation and may need small fixes on the first real run.
+- First real load done on 2026-12-15 for the 2025–26 cycle: FEC bulk files (PAC contributions), LDA.gov (lobbying, 2025 and 2026), USAspending (contract obligations, FY2025 and FY2026).
+- Not yet loaded: executives' personal donations and leadership-PAC sponsors. Both need a free FEC API key (the shared `DEMO_KEY` is rate-limited to almost nothing). Foreign-entity disclosures live on LD-1 registrations, which the LDA loader doesn't read yet.
 
 ## Run it
 
 ```bash
 pip install -r requirements.txt
-export FEC_API_KEY=...   # free key from https://api.data.gov/signup/ (DEMO_KEY works for a tiny test)
 export LDA_API_KEY=...   # optional, free from LDA.gov; raises the limit from 15 to 120 requests/min
+export FEC_API_KEY=...   # optional, free from https://api.data.gov/signup/; only for fec_people and fec_sponsors
 
-python -m powermap load --industry defense --cycle 2024 --only lockheed --max-pages 2   # small test
-python -m powermap load --industry defense --cycle 2024                                 # full seed list
+python -m powermap load --cycle 2026 --sources fec,lda,usaspending        # about 30 minutes, mostly LDA's rate limit
+python -m powermap load --cycle 2026 --sources fec_people,fec_sponsors    # needs FEC_API_KEY
 python -m powermap stats
-python -m powermap export
-cd web && python -m http.server 8000   # open http://localhost:8000
+python -m powermap export --html out/defense-power-map.html             # one file that opens without a server
+cd web && python -m http.server 8000                                      # or serve web/ with graph.json
 ```
 
-Data lands in `data/powermap.duckdb` (git-ignored). Every raw API response is kept in the `raw` table.
+Data lands in `data/powermap.duckdb` (git-ignored). FEC bulk zips are cached in `data/fec_bulk/`. Every API response is kept in the `raw` table.
+
+### How names are matched
+
+`seeds/defense_companies.csv` gives each company `aliases` (matched as whole words against LDA client names and FEC connected-organization names), `exclude` terms (e.g. Parsons excludes "Brinckerhoff"), and optional `contract_names` for USAspending when subsidiaries file under names that don't carry the parent's (Leonardo DRS). A PAC that names the company as its connected organization on Form 1 gets confidence 1.0; a name-only match gets 0.8.
+
+### What the numbers mean
+
+- **Contributions**: each company PAC's gifts to campaigns, leadership PACs, party committees and other PACs in the cycle, from the FEC committee-to-committee file. Memo entries are skipped.
+- **Lobbying**: income (outside firms) or expenses (in-house) per quarterly LD-2 report; only the latest amendment of each report counts.
+- **Contracts**: dollars obligated during each fiscal year, by awarding sub-agency, not lifetime contract value. Joint ventures whose name contains the company (e.g. the Raytheon/Lockheed Javelin JV) count for that company.
 
 ## Layout
 
@@ -29,9 +39,10 @@ Data lands in `data/powermap.duckdb` (git-ignored). Every raw API response is ke
 | --- | --- |
 | `seeds/defense_companies.csv` | 28 defense companies, including US arms of foreign parents (BAE, Leonardo DRS, Rolls-Royce, Thales) |
 | `powermap/db.py` | DuckDB schema: `entities`, `edges` (each with source, filing reference and confidence), `raw` |
-| `powermap/loaders/fec.py` | Company PACs (matched by name), their contributions to committees and candidates, executive-occupation donations over $1,000 |
+| `powermap/loaders/fec_bulk.py` | Company PACs (Form 1 connected organization) and their contributions, from FEC bulk files, no key |
+| `powermap/loaders/fec.py` | API extras that need a key: executives' donations over $1,000, leadership-PAC sponsors |
 | `powermap/loaders/lda.py` | LD-2 lobbying filings by client: firm, spend, issues, agencies, lobbyists, revolving-door positions, foreign entities |
-| `powermap/loaders/usaspending.py` | Largest contract awards per company and fiscal year, agency → company |
+| `powermap/loaders/usaspending.py` | Contract obligations per company, fiscal year and awarding sub-agency; largest awards kept on the company |
 | `powermap/export.py` | Aggregates edges into `web/graph.json` |
 | `web/index.html` | Cytoscape.js network view with filters, search and per-node detail linking to filings |
 

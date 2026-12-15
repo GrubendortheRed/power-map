@@ -30,7 +30,8 @@
   <h2>Show connections</h2>
   <div id="edgekinds"></div>
   <h2>Minimum amount ($)</h2>
-  <input type="number" id="minamt" value="0" step="1000">
+  <input type="number" id="minamt" value="10000" step="1000">
+  <div class="muted">Hides money links below this total. Set to 0 to see everything (slow).</div>
   <h2>Node types</h2>
   <div id="legend"></div>
   <p class="muted">Every line is a public filing. Dashed lines are matched by name or inferred and may be wrong. Money shown is as filed, not as interpreted.</p>
@@ -38,22 +39,34 @@
 <div id="cy"></div>
 <aside id="detail"><p class="muted">Click a node to see its money in and out, with links to the filings.</p></aside>
 <script>
-const KIND_COLORS = { company:'#2563eb', committee:'#d97706', candidate:'#dc2626', lobbying_firm:'#7c3aed',
+const KIND_COLORS = { company:'#2563eb', committee:'#d97706', 'leadership PAC':'#b45309', 'party committee':'#92400e',
+  'company PAC':'#f59e0b', candidate:'#dc2626', lobbying_firm:'#7c3aed', 'in-house lobbying':'#a78bfa',
   person:'#57534e', agency:'#059669', foreign_entity:'#db2777', government_position:'#a8a29e', nonprofit:'#0891b2' };
+const group = n => {
+  const a = n.attrs || {};
+  if (n.kind === 'committee') {
+    if (graph.pacs.has(n.id)) return 'company PAC';
+    if (a.designation === 'D') return 'leadership PAC';
+    if (['X','Y','Z'].includes(a.committee_type)) return 'party committee';
+  }
+  if (n.kind === 'lobbying_firm' && a.in_house) return 'in-house lobbying';
+  return n.kind;
+};
+const partyTag = a => a && a.party ? ` (${a.party}${a.state ? '-' + a.state : ''})` : '';
 const EDGE_LABELS = { sponsors_pac:'Company → its PAC', contributes:'Contributions', committee_of:'Committee → candidate',
   lobbies_through:'Lobbying spend', lobbyist_for:'Lobbyist → firm', formerly_held:'Revolving door',
-  awarded_contract:'Federal contracts', employed_by:'Executive → company', foreign_owner:'Foreign parent', foreign_interest:'Foreign interest (LDA)' };
+  sponsors_leadership_pac:'Member → own leadership PAC', awarded_contract:'Federal contract obligations', independent_expenditure:'Independent expenditures', employed_by:'Executive → company', foreign_owner:'Foreign parent', foreign_interest:'Foreign interest (LDA)' };
 const fmt = n => n == null ? '' : '$' + Math.round(n).toLocaleString();
 let graph, cy;
 
-fetch('graph.json').then(r => r.json()).then(g => { graph = g; init(); })
+(window.GRAPH ? Promise.resolve(window.GRAPH) : fetch('graph.json').then(r => r.json())).then(g => { graph = g; graph.pacs = new Set(g.edges.filter(e => e.kind === 'sponsors_pac').map(e => e.dst)); graph.nodes.forEach(n => n.group = group(n)); init(); })
   .catch(() => document.getElementById('summary').textContent = 'No graph.json yet: run "python -m powermap export".');
 
 function init() {
   const kinds = [...new Set(graph.edges.map(e => e.kind))];
   document.getElementById('edgekinds').innerHTML = kinds.map(k =>
     `<label><input type="checkbox" value="${k}" ${['employed_by','lobbyist_for','formerly_held'].includes(k) ? '' : 'checked'}> ${EDGE_LABELS[k] || k}</label>`).join('');
-  document.getElementById('legend').innerHTML = [...new Set(graph.nodes.map(n => n.kind))].map(k =>
+  document.getElementById('legend').innerHTML = [...new Set(graph.nodes.map(n => n.group))].map(k =>
     `<div><span class="sw" style="background:${KIND_COLORS[k] || '#999'}"></span> ${k.replace('_',' ')}</div>`).join('');
   cy = cytoscape({ container: document.getElementById('cy'), wheelSensitivity: 0.2,
     style: [
@@ -76,7 +89,7 @@ function render() {
   const used = new Set(edges.flatMap(e => [e.src, e.dst]));
   const deg = {}; edges.forEach(e => { deg[e.src] = (deg[e.src]||0) + (e.amount||0); deg[e.dst] = (deg[e.dst]||0) + (e.amount||0); });
   cy.elements().remove();
-  cy.add(graph.nodes.filter(n => used.has(n.id)).map(n => ({ data:{ id:n.id, label:n.name.slice(0,40), color:KIND_COLORS[n.kind]||'#999',
+  cy.add(graph.nodes.filter(n => used.has(n.id)).map(n => ({ data:{ id:n.id, label:(n.name + (n.kind === 'candidate' ? partyTag(n.attrs) : '')).slice(0,44), color:KIND_COLORS[n.group]||'#999',
     size: 10 + Math.min(40, Math.log10(1 + (deg[n.id]||0)) * 4) } })));
   cy.add(edges.map((e, i) => ({ data:{ id:'e'+i, source:e.src, target:e.dst, conf:e.confidence ?? 1,
     w: 0.5 + Math.min(8, Math.log10(1 + (e.amount||0)) - 2) } })));
@@ -99,9 +112,15 @@ function detail(id) {
   const rows = (list, other) => list.sort((a,b) => (b.amount||0)-(a.amount||0)).slice(0,40).map(e =>
     `<tr><td>${name(e[other])}<br><span class="muted">${EDGE_LABELS[e.kind]||e.kind}${e.n>1?` · ${e.n} filings`:''}</span></td><td class="n">${fmt(e.amount)}</td><td>${link((e.refs||[])[0])}</td></tr>`).join('');
   const out = graph.edges.filter(e => e.src === id), inn = graph.edges.filter(e => e.dst === id);
-  const attrs = Object.entries(n.attrs||{}).map(([k,v]) => `<tr><td class="muted">${k}</td><td>${Array.isArray(v)?v.join(', '):v}</td></tr>`).join('');
-  document.getElementById('detail').innerHTML = `<h1>${n.name}</h1><div class="muted">${n.kind.replace('_',' ')}${n.industry?' · '+n.industry:''}</div>
-    <table>${attrs}</table><h2>Out (${out.length})</h2><table>${rows(out,'dst')}</table><h2>In (${inn.length})</h2><table>${rows(inn,'src')}</table>`;
+  const attrs = Object.entries(n.attrs||{}).filter(([k,v]) => v !== null && typeof v !== 'object' || Array.isArray(v))
+    .map(([k,v]) => `<tr><td class="muted">${k}</td><td>${Array.isArray(v)?v.join(', '):v}</td></tr>`).join('');
+  const c = (n.attrs||{}).contracts || {};
+  const contracts = Object.keys(c).sort().map(fy => `<h2>Contracts FY${fy}: ${fmt(c[fy].obligated)} obligated</h2>
+    <div class="muted">Matched recipients: ${[...new Set((c[fy].matched_recipients||[]).map(r => r.name))].slice(0,10).join('; ')}</div>
+    <table>${(c[fy].top_awards||[]).map(a => `<tr><td>${a.agency||''}<br><span class="muted">${a.description||a.award_id||''}</span></td><td class="n">${fmt(a.lifetime_value)}<br><span class="muted">lifetime</span></td><td><a href="${a.url}" target="_blank" rel="noopener">award</a></td></tr>`).join('')}</table>`).join('');
+  const sum = list => list.reduce((s,e) => s + (e.amount||0), 0);
+  document.getElementById('detail').innerHTML = `<h1>${n.name}${partyTag(n.attrs)}</h1><div class="muted">${n.group.replace('_',' ')}${n.industry?' · '+n.industry:''}</div>
+    <table>${attrs}</table><h2>Out (${out.length}) ${fmt(sum(out))}</h2><table>${rows(out,'dst')}</table><h2>In (${inn.length}) ${fmt(sum(inn))}</h2><table>${rows(inn,'src')}</table>${contracts}`;
 }
 </script>
 </body>

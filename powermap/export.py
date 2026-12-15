@@ -39,8 +39,16 @@ def build(con, cycle: int | None = None, min_amount: float = 0) -> dict:
     return {"nodes": nodes, "edges": edges, "cycle": cycle}
 
 
-def write(con, out: Path, cycle: int | None = None, min_amount: float = 0) -> dict:
+def write(con, out: Path, cycle: int | None = None, min_amount: float = 0, html: Path | None = None) -> dict:
     graph = build(con, cycle, min_amount)
     out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(json.dumps(graph, default=str))
+    data = json.dumps(graph, default=str)
+    out.write_text(data)
+    if html:
+        # One file that opens without a web server: the viewer with the graph inlined.
+        page = (Path(__file__).resolve().parent.parent / "web" / "index.html").read_text()
+        inline = "<script>window.GRAPH = " + data.replace("</", "<\\/") + ";</script>\n<script>\nconst KIND_COLORS"
+        page = page.replace("<script>\nconst KIND_COLORS", inline, 1)
+        html.parent.mkdir(parents=True, exist_ok=True)
+        html.write_text(page)
     return {"nodes": len(graph["nodes"]), "edges": len(graph["edges"])}

@@ -130,3 +130,24 @@ def load_exec_gifts(con, company: dict, cycle: int, *, max_pages: int = 20, min_
                  date=(r.get("contribution_receipt_date") or "")[:10] or None, cycle=cycle)
         n += 1
     return n
+
+
+def load_leadership_sponsors(con) -> int:
+    """Link each leadership PAC already in the database to the member of Congress who sponsors it.
+
+    The bulk committee file does not name sponsors; the API's committee record does
+    (sponsor_candidate_ids). Needs FEC_API_KEY: about two calls per leadership PAC.
+    """
+    rows = con.execute("""SELECT id, json_extract_string(attrs, '$.fec_id') FROM entities
+                          WHERE kind = 'committee' AND json_extract_string(attrs, '$.designation') = 'D'""").fetchall()
+    n = 0
+    for eid, cmte_id in rows:
+        if con.execute("SELECT 1 FROM edges WHERE dst = ? AND kind = 'sponsors_leadership_pac'", [eid]).fetchone():
+            continue
+        res = (_get(con, f"/committee/{cmte_id}/").get("results") or [{}])[0]
+        for cand_id in res.get("sponsor_candidate_ids") or []:
+            cand = (_get(con, f"/candidate/{cand_id}/").get("results") or [{"candidate_id": cand_id}])[0]
+            add_edge(con, candidate_entity(con, cand), eid, "sponsors_leadership_pac", source="fec",
+                     source_ref=f"https://www.fec.gov/data/committee/{cmte_id}/")
+            n += 1
+    return n

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import csv
+import re
 from pathlib import Path
 
 from ..db import add_edge, slug, upsert_entity
@@ -23,4 +24,19 @@ def load(con, path: Path, industry: str) -> list[dict]:
             add_edge(con, pid, cid, "foreign_owner", source="seed", source_ref=str(path),
                      confidence=0.9, note="from seed list; verify against EDGAR / LDA foreign-entity disclosures")
         r["id"] = cid
+        r["alias_list"] = [a.strip().upper() for a in (r.get("aliases") or r["search_name"]).split(";") if a.strip()]
+        r["exclude_list"] = [a.strip().upper() for a in (r.get("exclude") or "").split(";") if a.strip()]
     return rows
+
+
+def matches(company: dict, name: str | None) -> bool:
+    """True if a filed name (LDA client, FEC connected org, ...) belongs to this seed company.
+
+    An alias must appear as whole words, and no exclude term may appear.
+    """
+    text = " ".join(re.sub(r"[^A-Z0-9&-]+", " ", (name or "").upper()).split())
+    aliases = company.get("alias_list") or [company["search_name"].upper()]
+    if any(x in text for x in company.get("exclude_list") or []):
+        return False
+    return any(re.search(rf"(?<![A-Z0-9]){re.escape(' '.join(re.sub(r'[^A-Z0-9&-]+', ' ', a).split()))}(?![A-Z0-9])", text)
+               for a in aliases)
